@@ -95,3 +95,21 @@ def test_update_and_delete_note():
 
     # Verify it's gone
     assert client.get(f"/notes/{note_id}").status_code == 404
+
+def test_validation_rules():
+    # Empty team, author, or title should fail (422)
+    res = client.post("/notes", json={
+        "team": "",
+        "author": "Alice",
+        "title": "Valid Title"
+    })
+    assert res.status_code == 422
+
+    # Empty/omitted content should succeed (201) for blank placeholder notes
+    blank_res = client.post("/notes", json={
+        "team": "engineering",
+        "author": "Alice",
+        "title": "Friday Retro Template"
+    })
+    assert blank_res.status_code == 201
+    assert blank_res.json()["content"] == ""

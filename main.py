@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 app = FastAPI(title="Team Notes API")
 
@@ -29,15 +29,15 @@ conn.commit()
 
 # --- 2. REQUEST SCHEMAS ---
 class NoteCreate(BaseModel):
-    team: str
-    author: str
-    title: str
-    content: str
+    team: str = Field(..., min_length=1)
+    author: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    content: str = ""
     tags: list[str] = []
 
 class NoteUpdate(BaseModel):
-    author: str
-    title: Optional[str] = None
+    author: str = Field(..., min_length=1)
+    title: Optional[str] = Field(default=None, min_length=1)
     content: Optional[str] = None
     tags: Optional[list[str]] = None
 
