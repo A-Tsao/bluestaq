@@ -1,0 +1,97 @@
+import os
+import pytest
+from fastapi.testclient import TestClient
+
+# Use a separate test database so we don't wipe your real notes.db
+import main
+main.conn = main.sqlite3.connect("test_notes.db", check_same_thread=False)
+main.conn.row_factory = main.sqlite3.Row
+main.conn.execute("""
+    CREATE TABLE IF NOT EXISTS notes (
+        id TEXT PRIMARY KEY,
+        team TEXT NOT NULL,
+        author TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        tags TEXT DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(team, title)
+    )
+""")
+main.conn.commit()
+
+client = TestClient(main.app)
+
+# Clean up the test database automatically before each test runs
+@pytest.fixture(autouse=True)
+def clear_db():
+    main.conn.execute("DELETE FROM notes")
+    main.conn.commit()
+
+def test_create_and_get_note():
+    # 1. Create a note
+    res = client.post("/notes", json={
+        "team": "engineering",
+        "author": "Alice",
+        "title": "Deploy Guide",
+        "content": "Run uvicorn to start",
+        "tags": ["Docs", "Urgent "]
+    })
+    assert res.status_code == 201
+    data = res.json()
+    assert data["title"] == "Deploy Guide"
+    assert data["tags"] == ["docs", "urgent"]  # Verifies lowercase/strip cleanup
+
+    # 2. Fetch that same note by ID
+    note_id = data["id"]
+    get_res = client.get(f"/notes/{note_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["content"] == "Run uvicorn to start"
+
+def test_duplicate_title_in_same_team_fails():
+    payload = {"team": "eng", "author": "Alice", "title": "Standup", "content": "Notes 1"}
+    assert client.post("/notes", json=payload).status_code == 201
+    
+    # Same team + same title should return 409 Conflict
+    dup_res = client.post("/notes", json=payload)
+    assert dup_res.status_code == 409
+
+    # Different team + same title should succeed
+    payload["team"] = "marketing"
+    assert client.post("/notes", json=payload).status_code == 201
+
+def test_search_and_filter_notes():
+    client.post("/notes", json={"team": "eng", "author": "A", "title": "API Setup", "content": "FastAPI", "tags": ["backend"]})
+    client.post("/notes", json={"team": "sales", "author": "B", "title": "Q4 Pitch", "content": "Deck", "tags": ["urgent"]})
+
+    # Filter by team
+    res = client.get("/notes?team=eng")
+    assert res.json()["count"] == 1
+    assert res.json()["notes"][0]["title"] == "API Setup"
+
+    # Search keyword across all teams
+    res = client.get("/notes?search=Pitch")
+    assert res.json()["count"] == 1
+    assert res.json()["notes"][0]["team"] == "sales"
+
+    # Filter by tag across all teams
+    res = client.get("/notes?tag=backend")
+    assert res.json()["count"] == 1
+
+def test_update_and_delete_note():
+    create_res = client.post("/notes", json={"team": "eng", "author": "A", "title": "Draft", "content": "v1"})
+    note_id = create_res.json()["id"]
+
+    # Update content only
+    put_res = client.put(f"/notes/{note_id}", json={"author": "B", "content": "v2"})
+    assert put_res.status_code == 200
+    assert put_res.json()["content"] == "v2"
+    assert put_res.json()["title"] == "Draft"  # Unchanged field preserved
+
+    # Delete note
+    del_res = client.delete(f"/notes/{note_id}")
+    assert del_res.status_code == 204
+
+    # Verify it's gone
+    assert client.get(f"/notes/{note_id}").status_code == 404
