@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="Team Notes API")
 
-# --- 1. DATABASE SETUP ---
+# --- DATABASE SETUP ---
 conn = sqlite3.connect("notes.db", check_same_thread=False)
 conn.row_factory = sqlite3.Row 
 
@@ -27,7 +27,7 @@ conn.execute("""
 """)
 conn.commit()
 
-# --- 2. REQUEST SCHEMAS ---
+# --- REQUEST SCHEMAS ---
 class NoteCreate(BaseModel):
     team: str = Field(..., min_length=1)
     author: str = Field(..., min_length=1)
@@ -41,7 +41,7 @@ class NoteUpdate(BaseModel):
     content: Optional[str] = None
     tags: Optional[list[str]] = None
 
-# --- 3. HELPER FUNCTIONS ---
+# --- HELPER FUNCTIONS ---
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -53,7 +53,7 @@ def format_note(row: sqlite3.Row) -> dict:
     note["tags"] = json.loads(note["tags"])
     return note
 
-# --- 4. API ENDPOINTS (OPTION A: UNIFIED /notes RESOURCE) ---
+# --- API ENDPOINTS  ---
 
 # Create a note
 @app.post("/notes", status_code=201)
@@ -110,6 +110,8 @@ def get_note(note_id: str):
     return format_note(row)
 
 # Update a note by ID
+# Can update title, content, and/or tags
+# updated_at field is updated automatically
 @app.put("/notes/{note_id}")
 def update_note(note_id: str, updates: NoteUpdate):
     existing = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
