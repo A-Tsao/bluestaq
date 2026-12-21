@@ -2,7 +2,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-# Use a separate test database so we don't wipe your real notes.db
+# Create separate test db
 import main
 main.conn = main.sqlite3.connect("test_notes.db", check_same_thread=False)
 main.conn.row_factory = main.sqlite3.Row
@@ -30,7 +30,7 @@ def clear_db():
     main.conn.commit()
 
 def test_create_and_get_note():
-    # 1. Create a note
+    # Create a note
     res = client.post("/notes", json={
         "team": "engineering",
         "author": "Alice",
@@ -43,7 +43,7 @@ def test_create_and_get_note():
     assert data["title"] == "Deploy Guide"
     assert data["tags"] == ["docs", "urgent"]  # Verifies lowercase/strip cleanup
 
-    # 2. Fetch that same note by ID
+    # Fetch that same note by ID
     note_id = data["id"]
     get_res = client.get(f"/notes/{note_id}")
     assert get_res.status_code == 200
@@ -113,3 +113,57 @@ def test_validation_rules():
     })
     assert blank_res.status_code == 201
     assert blank_res.json()["content"] == ""
+
+def test_not_found_errors():
+    # Searching for, updating, and deleting nonexistent records should return 404
+    assert client.get("/notes/nonexistent").status_code == 404
+    assert client.put("/notes/nonexistent", json={"author": "Alice", "content": "New"}).status_code == 404
+    assert client.delete("/notes/nonexistent").status_code == 404
+
+def test_update_to_duplicate_title_fails():
+    # Create two notes in the same team
+    client.post("/notes", json={"team": "eng", "author": "Alice", "title": "Note A", "content": "1"})
+    res_b = client.post("/notes", json={"team": "eng", "author": "Alice", "title": "Note B", "content": "2"})
+    id_b = res_b.json()["id"]
+
+    # Renaming Note B to "Note A" in the same team should fail with 409 Conflict
+    conflict_res = client.put(f"/notes/{id_b}", json={"author": "Bob", "title": "Note A"})
+    assert conflict_res.status_code == 409
+
+def test_combined_filters_and_timestamps():
+    res = client.post("/notes", json={
+        "team": "eng",
+        "author": "Alice",
+        "title": "CI Pipeline",
+        "content": "Runs pytest automatically",
+        "tags": ["ci", "testing"]
+    })
+    note_id = res.json()["id"]
+    created_at = res.json()["created_at"]
+
+    # Combine team + search + tag filters at once
+    search_res = client.get("/notes?team=eng&search=pytest&tag=testing")
+    assert search_res.status_code == 200
+    assert search_res.json()["count"] == 1
+
+    # Update the note and verify created_at stays fixed while updated_at changes
+    put_res = client.put(f"/notes/{note_id}", json={"author": "Bob", "content": "Updated content"})
+    assert put_res.json()["created_at"] == created_at
+    assert put_res.json()["updated_at"] != created_at
+
+def test_empty_search_and_blank_tags():
+    # Whitespace-only tags should be stripped out cleanly
+    res = client.post("/notes", json={
+        "team": "eng",
+        "author": "Alice",
+        "title": "Clean Tags",
+        "content": "Testing tag cleanup",
+        "tags": ["  ", "valid-tag", ""]
+    })
+    assert res.status_code == 201
+    assert res.json()["tags"] == ["valid-tag"]
+
+    # Searching for something that doesn't exist returns an empty list (200 OK, not 404)
+    empty_res = client.get("/notes?search=doesnotexist")
+    assert empty_res.status_code == 200
+    assert empty_res.json() == {"count": 0, "notes": []}
